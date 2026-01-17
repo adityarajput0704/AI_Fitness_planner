@@ -7,15 +7,17 @@ function App() {
   const [planData, setPlanData] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
-  const [backendUrl, setBackendUrl] = useState('http://localhost:5000')
   const [showSettings, setShowSettings] = useState(false)
+
+  const BACKEND_URL = import.meta.env.VITE_BACKEND_URL
+
   
   const generatePlan = async (userData) => {
     setLoading(true)
     setError(null)
     
       try {
-      const response = await fetch(`${backendUrl}/api/generate-plan`, {
+      const response = await fetch(`${BACKEND_URL}/api/generate-plan`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -54,7 +56,7 @@ function App() {
   
       <header className="text-center mt-4">
         <h1 className="text-3xl md:text-4xl font-bold text-white">
-          AI Fitness & Nutrition Assistant
+          AI Fitness Assistant
         </h1>
         <p className="text-white text-sm md:text-base mt-3">
           Personalized workout and diet plans for college students
