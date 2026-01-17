@@ -2,6 +2,10 @@
 Flask Backend API for AI Fitness Planner
 Integrates with Groq API for LLM-based workout and diet plan generation
 """
+
+from dotenv import load_dotenv
+load_dotenv() 
+
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 import os
@@ -9,13 +13,41 @@ import json
 import re
 from groq import Groq
 from datetime import datetime
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
+import logging
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
 
 app = Flask(__name__)
-CORS(app)  
+limiter = Limiter(
+    get_remote_address,
+    app=app,
+    default_limits=["60 per hour"],
+    storage_uri="memory://"
+
+)
+
+
+FRONTEND_URL = os.getenv("FRONTEND_URL")
+if not FRONTEND_URL:
+    raise RuntimeError("FRONTEND_URL not set")
+
+CORS(
+    app,
+    resources={
+        r"/api/*": {
+            "origins": [FRONTEND_URL]
+        }
+    }
+)
 
 GROQ_API_KEY = os.getenv('GROQ_API_KEY')
 if not GROQ_API_KEY:
-    KeyError("WARNING: GROQ_API_KEY not found!")
+    raise RuntimeError("GROQ_API_KEY not found. Set it in environment variables.")
+
    
 
 groq_client = Groq(api_key=GROQ_API_KEY) if GROQ_API_KEY else None
@@ -350,8 +382,17 @@ IMPORTANT RULES:
         generated_text = response.choices[0].message.content
         return parse_diet_response(generated_text, metrics)
     except Exception as e:
-        print(f"Error generating diet plan: {e}")
-        raise
+        raise Exception(f"Error generating diet plan: {e}")
+       
+def extract_json(text):
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        start = text.find("{")
+        end = text.rfind("}") + 1
+        if start == -1 or end == -1:
+            raise ValueError("No JSON found")
+        return json.loads(text[start:end])
 
 
 def parse_workout_response(text):
@@ -363,27 +404,15 @@ def parse_workout_response(text):
         text = re.sub(r'```\s*', '', text)
         
         
-        json_match = re.search(r'\{[\s\S]*\}', text)
-        if not json_match:
-            raise ValueError("No JSON found in response")
-        
-        json_str = json_match.group(0)
-        
-       
-        json_str = json_str.replace("'", '"')
-        json_str = re.sub(r',\s*}', '}', json_str)
-        json_str = re.sub(r',\s*]', ']', json_str)
-        
-        plan = json.loads(json_str)
-        
-       
+        plan = extract_json(text)
+
         if 'weekly_plan' not in plan:
             raise ValueError("Missing 'weekly_plan' in response")
-        
+
         return plan['weekly_plan']
     except Exception as e:
-        print(f"Error parsing workout response: {e}")
-        print(f"Response text: {text[:500]}")
+        logger.error(f"Error parsing workout response: {e}")
+        logger.info(f"Response text: {text[:500]}")
         raise ValueError(f"Failed to parse workout plan: {str(e)}")
 
 def parse_diet_response(text, metrics):
@@ -395,18 +424,7 @@ def parse_diet_response(text, metrics):
         text = re.sub(r'```\s*', '', text)
         
        
-        json_match = re.search(r'\{[\s\S]*\}', text)
-        if not json_match:
-            raise ValueError("No JSON found in response")
-        
-        json_str = json_match.group(0)
-        
-       
-        json_str = json_str.replace("'", '"')
-        json_str = re.sub(r',\s*}', '}', json_str)
-        json_str = re.sub(r',\s*]', ']', json_str)
-        
-        plan = json.loads(json_str)
+        plan = extract_json(text)
         
        
         if 'weekly_plan' not in plan:
@@ -459,8 +477,8 @@ def parse_diet_response(text, metrics):
         
         return plan['weekly_plan']
     except Exception as e:
-        print(f"Error parsing diet response: {e}")
-        print(f"Response text: {text[:500]}")
+        logger.error(f"Error parsing diet response: {e}")
+        logger.info(f"Response text: {text[:500]}")
         raise ValueError(f"Failed to parse diet plan: {str(e)}")
 
 
@@ -513,6 +531,8 @@ def health_check():
     })
 
 @app.route('/api/generate-plan', methods=['POST'])
+@limiter.limit("5 per minute")
+
 def generate_plan():
    
     try:
@@ -527,12 +547,16 @@ def generate_plan():
         
         metrics = calculate_metrics(user_data)
         
-        print("Generating workout plan...")
-        workout_plan = generate_workout_plan_llm(user_data, metrics)
-        
-        print("Generating diet plan...")
-        diet_plan = generate_diet_plan_llm(user_data, metrics)
-        
+        logger.info("Generating workout plan...")
+        try:
+            workout_plan = generate_workout_plan_llm(user_data, metrics)
+        except Exception:
+             workout_plan = []        
+        logger.info("Generating diet plan...")
+        try:
+            diet_plan = generate_diet_plan_llm(user_data, metrics)
+        except Exception:
+            diet_plan = []        
         recommendations = generate_recommendations(user_data, metrics)
         
         response = {
@@ -547,7 +571,7 @@ def generate_plan():
         return jsonify(response), 200
         
     except Exception as e:
-        print(f"Error in generate_plan: {e}")
+        logger.error(f"Error in generate_plan: {e}")
         return jsonify({
             'error': 'Internal server error',
             'message': str(e)
@@ -577,15 +601,3 @@ def validate_input():
             'message': str(e)
         }), 500
 
-
-if __name__ == '__main__':
-    port = int(os.getenv('PORT', 5000))
-    print(f"\n{'='*70}")
-    print(f"🚀 AI Fitness Planner Backend Starting...")
-    print(f"{'='*70}")
-    print(f"Port: {port}")
-    print(f"Model: {MODEL_NAME}")
-    print(f"Groq API: {'✓ Configured' if groq_client else '✗ Not configured'}")
-    print(f"{'='*70}\n")
-    
-    app.run(host='0.0.0.0', port=port, debug=True)
