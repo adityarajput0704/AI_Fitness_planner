@@ -4,3 +4,4 @@ flask-limiter
 groq
 jsonschema
 gunicorn
+python-dotenv
